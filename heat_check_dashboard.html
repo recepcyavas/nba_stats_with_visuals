@@ -3,6 +3,13 @@
 <head>
     <title>NBA Heat Check Tracker 2025-26</title>
     <meta charset="UTF-8">
+    <script>
+    MathJax = {
+        tex: { inlineMath: [['$','$']], displayMath: [['$$','$$']] },
+        options: { skipHtmlTags: ['script','noscript','style','textarea'] }
+    };
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js" async></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -250,42 +257,83 @@
     <div class="tab-content" id="tab-model">
         <div class="model-info">
             <h3>Temperature Model</h3>
-            <p>Each player's "temperature" tracks their shooting streak intensity during a game.
-            Only long-range shots qualify (midrange jumpers 15ft+ and all three-pointers).</p>
+            <p>Let $s_1, s_2, \ldots, s_n$ denote the chronological sequence of a player's <em>qualifying shots</em> in a single game.
+            A shot qualifies if it is a jump shot (any subtype) with distance $d \geq 13\,\mathrm{ft}$, or any three-point attempt.
+            Layups, dunks, tip shots, and free throws are excluded.</p>
 
-            <h3 style="margin-top:20px;">Core Formula</h3>
-            <div class="formula">T = max(0, 1.15 &times; miss_penalty &times; T_decayed + made &times; w(d) &times; ramp(d))</div>
+            <p style="margin-top:12px;">Each qualifying shot $s_i$ is characterized by:</p>
+            <ul style="color:#aaa;margin:8px 0 8px 25px;line-height:1.8;">
+                <li>$r_i \in \{0, 1\}$ &mdash; shot result (1 = made, 0 = missed)</li>
+                <li>$d_i \in \mathbb{R}^+$ &mdash; shot distance in feet</li>
+                <li>$t_i$ &mdash; elapsed game time in seconds at the moment of the shot</li>
+            </ul>
 
-            <h3 style="margin-top:20px;">Passive Decay (between shots)</h3>
-            <div class="formula">T(t) = T_last &times; exp( -((t - t_last) / 180)&sup2; )</div>
-            <p style="color:#aaa;font-size:0.9rem;">Gaussian decay: slow at first, then accelerates. At 1 min: 90% remains. At 3 min: 37%. At 5 min: ~0%.</p>
+            <h3 style="margin-top:25px;">1. Temperature Update Rule</h3>
+            <p>After each qualifying shot $s_i$, the player's temperature updates as:</p>
+            $$T_i = \max\!\left(0,\;\; \alpha \cdot \delta_i \cdot \widetilde{T}_{i-1} \;+\; r_i \cdot w(d_i) \cdot \sigma(d_i)\right)$$
+            <p style="color:#aaa;font-size:0.9rem;">where $T_0 = 0$, $\alpha = 1.15$ is the exponential growth multiplier, and $\widetilde{T}_{i-1}$ is the passively decayed temperature at the moment of shot $s_i$.</p>
 
-            <h3 style="margin-top:20px;">Distance Weight</h3>
-            <div class="formula">w(d) = 1 + (d - 15) / 15</div>
-            <div class="param-grid">
-                <div class="param">15-foot midrange: <b>w = 1.0</b></div>
-                <div class="param">24-foot three: <b>w = 1.6</b></div>
-                <div class="param">27-foot deep three: <b>w = 1.8</b></div>
-                <div class="param">30-foot logo three: <b>w = 2.0</b></div>
+            <h3 style="margin-top:25px;">2. Passive Decay (Gaussian)</h3>
+            <p>Between consecutive shots, the temperature decays continuously via a Gaussian kernel:</p>
+            $$\widetilde{T}_{i-1} = T_{i-1} \cdot \exp\!\left(-\left(\frac{t_i - t_{i-1}}{\tau}\right)^{\!2}\right), \qquad \tau = 180\,\mathrm{s}$$
+            <p style="color:#aaa;font-size:0.9rem;">The squared exponent produces slow initial decay that accelerates over time:
+            at $\Delta t = 60\,\mathrm{s}$, $\approx 90\%$ of temperature remains;
+            at $\Delta t = 180\,\mathrm{s}$, $\approx 37\%$;
+            at $\Delta t = 300\,\mathrm{s}$, $\approx 4\%$ (effectively cold).</p>
+
+            <h3 style="margin-top:25px;">3. Miss Penalty</h3>
+            <p>The miss penalty $\delta_i$ modulates the carry-over from the previous temperature:</p>
+            $$\delta_i = \begin{cases} 1.0 & \text{if } r_i = 1 \;\;(\mathrm{made}) \\ 0.4 & \text{if } r_i = 0 \text{ and } r_{i-1} = 1 \;\;(\mathrm{first\;miss}) \\ 0.1 & \text{if } r_i = 0 \text{ and } r_{i-1} = 0 \;\;(\mathrm{consecutive\;miss}) \end{cases}$$
+            <p style="color:#aaa;font-size:0.9rem;">A single miss reduces the carry-over to 40% but does not kill the streak. Two consecutive misses reduce it to 10%, effectively ending the hot streak.</p>
+
+            <h3 style="margin-top:25px;">4. Distance Weight</h3>
+            <p>Deeper shots receive higher weight, scaling linearly from the midrange baseline:</p>
+            $$w(d) = 1 + \frac{d - 15}{15}$$
+            <div class="param-grid" style="margin-top:8px;">
+                <div class="param">$d = 15\,\mathrm{ft}$ (midrange): $w = 1.0$</div>
+                <div class="param">$d = 24\,\mathrm{ft}$ (three): $w = 1.6$</div>
+                <div class="param">$d = 27\,\mathrm{ft}$ (deep three): $w = 1.8$</div>
+                <div class="param">$d = 30\,\mathrm{ft}$ (logo): $w = 2.0$</div>
             </div>
 
-            <h3 style="margin-top:20px;">Eligibility Ramp (soft threshold at 15ft)</h3>
-            <div class="formula">ramp(d) = 1 / (1 + exp(-3 &times; (d - 15)))</div>
-            <p style="color:#aaa;font-size:0.9rem;">Sigmoid centered at 15ft. Shots under 13ft contribute almost nothing. Shots over 17ft get full credit.</p>
+            <h3 style="margin-top:25px;">5. Eligibility Ramp</h3>
+            <p>A logistic function centered at $15\,\mathrm{ft}$ provides a soft eligibility threshold,
+            replacing a hard distance cutoff:</p>
+            $$\sigma(d) = \frac{1}{1 + e^{-3(d - 15)}}$$
+            <p style="color:#aaa;font-size:0.9rem;">At $d = 13\,\mathrm{ft}$: $\sigma \approx 0.02$.
+            At $d = 15\,\mathrm{ft}$: $\sigma = 0.50$.
+            At $d = 17\,\mathrm{ft}$: $\sigma \approx 0.99$.
+            The total shot contribution is $r_i \cdot w(d_i) \cdot \sigma(d_i)$.</p>
 
-            <h3 style="margin-top:20px;">Miss Penalty</h3>
-            <div class="param-grid">
-                <div class="param">Made shot: <b>1.0</b> (full carry)</div>
-                <div class="param">First miss: <b>0.4</b> (heat drops, survives)</div>
-                <div class="param">Two misses in a row: <b>0.1</b> (combo nearly dead)</div>
-                <div class="param">&alpha; = <b>1.15</b> (exponential growth multiplier)</div>
-            </div>
+            <h3 style="margin-top:25px;">6. On Fire Threshold</h3>
+            <p>A player is classified as <em>on fire</em> when their temperature exceeds a threshold $T^* = 3.0$,
+            which requires approximately two consecutive qualifying makes to reach.</p>
 
-            <h3 style="margin-top:20px;">Key Stats</h3>
-            <p style="color:#aaa;font-size:0.9rem;"><b>APT (Avg Peak Temperature)</b>: Average of the hottest moment per game. "How hot do you typically get?"</p>
-            <p style="color:#aaa;font-size:0.9rem;margin-top:8px;"><b>SHS (Sustained Heat Score)</b>: Sum of T<sup>2.5</sup> over every 10-second interval. Rewards both peak AND duration. Via the layer cake representation, this equals the integral of t(x) &times; x<sup>1.5</sup> dx, where t(x) is time spent above temperature x.</p>
-            <p style="color:#aaa;font-size:0.9rem;margin-top:8px;"><b>Fire %</b>: Percentage of games where peak temperature reached 3.0+.</p>
-            <p style="color:#aaa;font-size:0.9rem;margin-top:8px;"><b>Flame Out Rate</b>: Percentage of streaks killed by two consecutive misses.</p>
+            <h3 style="margin-top:30px;">Primary Statistics</h3>
+
+            <h3 style="margin-top:20px;">Average Peak Temperature (APT)</h3>
+            <p>For a player with $G$ games played, where $T_g^{\mathrm{peak}} = \max_i T_i^{(g)}$ is the peak temperature in game $g$:</p>
+            $$\mathrm{APT} = \frac{1}{G} \sum_{g=1}^{G} T_g^{\mathrm{peak}}$$
+
+            <h3 style="margin-top:20px;">Sustained Heat Score (SHS)</h3>
+            <p>The temperature is evaluated at every $\Delta = 10\,\mathrm{s}$ interval using Gaussian decay between shots.
+            The per-game SHS is defined as:</p>
+            $$\mathrm{SHS}_g = \sum_{k} \left[T\!\left(k\Delta\right)\right]^{5/2}$$
+            <p style="margin-top:10px;">By the <em>layer cake representation</em>, this is equivalent (up to a constant) to:</p>
+            $$\mathrm{SHS}_g \;\propto\; \int_0^{\infty} \mu\!\left(\{t : T(t) \geq x\}\right) \cdot x^{3/2}\, dx$$
+            <p style="color:#aaa;font-size:0.9rem;">where $\mu(\cdot)$ denotes the Lebesgue measure (total time in seconds).
+            The $x^{3/2}$ weighting ensures that both peak intensity and sustained duration contribute to the score,
+            with higher temperatures receiving disproportionately more weight.</p>
+
+            <p style="margin-top:12px;">The per-36-minute normalized version:</p>
+            $$\mathrm{SHS}_{36} = \mathrm{SHS}_g \cdot \frac{36}{\mathrm{MPG}}$$
+
+            <h3 style="margin-top:25px;">Secondary Statistics</h3>
+            <ul style="color:#aaa;margin:8px 0 8px 25px;line-height:2.0;">
+                <li><b>Fire Frequency</b>: $\displaystyle\frac{\#\{g : T_g^{\mathrm{peak}} \geq T^*\}}{G} \times 100\%$</li>
+                <li><b>Flame Out Rate</b>: fraction of qualifying streaks ($\geq 2$ consecutive makes) terminated by two consecutive misses</li>
+                <li><b>Longest Streak</b>: $\max_g \max_k \ell_k^{(g)}$ where $\ell_k^{(g)}$ is the length of the $k$-th consecutive-make run in game $g$</li>
+            </ul>
         </div>
     </div>
 
@@ -513,11 +561,29 @@ function drawTempChart(idx) {
     ctx.stroke();
 }
 
-// Draw first moment by default
+// Auto-select #1 moment and draw its chart on load
 if (moments.length > 0) {
-    drawTempChart(0);
-    document.querySelector(".moment-card").classList.add("selected");
+    setTimeout(function() {
+        var firstCard = document.querySelector(".moment-card");
+        if (firstCard) {
+            firstCard.classList.add("selected");
+            drawTempChart(0);
+        }
+    }, 100);
 }
+
+// Also draw chart when switching to moments tab
+document.querySelectorAll(".tab-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+        if (btn.dataset.tab === "moments" && moments.length > 0) {
+            setTimeout(function() {
+                var selected = document.querySelector(".moment-card.selected");
+                if (selected) drawTempChart(parseInt(selected.dataset.idx));
+                else { document.querySelector(".moment-card").classList.add("selected"); drawTempChart(0); }
+            }, 50);
+        }
+    });
+});
 </script>
 </body>
 </html>
